@@ -79,8 +79,8 @@ Unlike the model and save location, the confirmation policy cannot be overridden
 
 The plugin registers a single tool, `openai_images`, through the bb Plugin SDK. Depending on the provider, bb exposes it directly or through its built-in MCP bridge. The conversation model and image model are independent.
 
-- **Compact schema.** Generation and editing share the same fields. Nested jobs keep the types and constraints without repeating the field descriptions.
-- **One tool call per batch.** The agent can request multiple variations of each prompt. Shared parameters and reference paths are specified once. Each job only needs to supply the differences.
+- **Compact schema.** Generation and editing share the same fields. Shared defaults cover common settings without duplicating the full job schema.
+- **One tool call per batch.** The agent can request multiple variations of each prompt. Shared parameters and reference paths are specified once. Each job specifies its action and any overrides.
 - **Compact response.** The agent receives file paths, metadata and API usage. A short `::openai-image` directive renders the card without putting Base64 image data into the model’s context.
 - **Ordered results.** Requests run in parallel, but results follow the input order. The agent can match saved files and failures to jobs by index.
 
@@ -88,19 +88,21 @@ The plugin registers a single tool, `openai_images`, through the bb Plugin SDK. 
 
 `n` sets the number of variations of one prompt in a single API request (1–10, or 1 for SVG). `requests` groups independent API requests into a batch. Each can have its own `n`.
 
-Each job inherits the top-level fields and can override them. After merging, every job needs a `prompt`. An `edit` also needs `images` with local file paths.
+Every call uses a nonempty `requests` array, even for one job. Each job specifies its own `action` and can override shared `defaults` for this call. Overrides replace values, including the entire `images` array. After merging, every job needs a `prompt`. An `edit` also needs `images` with local file paths.
 
 <details>
 <summary>Schema and examples</summary>
 
 #### Core parameters
 
+`save_to` accepts `thread`, `project` (`output/imagegen`), or an explicit local directory such as `./icons`, `assets/icons` or an absolute path. Relative paths start at the workspace. Use `./project` for a literal folder named `project`. Omit `model` and `save_to` to use your preferences.
+
 Simplified call signature. See the [full JSON Schema](openai_images.schema.json).
 
 ```ts
 type Job = {
   action: 'generate' | 'edit'
-  prompt: string
+  prompt?: string
   images?: string[]
   mask?: string
   markup?: string
@@ -111,23 +113,25 @@ type Job = {
   background?: 'auto' | 'transparent' | 'opaque'
   output_format?: 'png' | 'webp' | 'jpeg' | 'gif' | 'svg'
   output_compression?: number
-  save_to?: 'thread' | 'project'
-  output_dir?: string
+  save_to?: string
 }
 
-type ImageRequest = Job | (Partial<Job> & {
-  action: Job['action']
-  requests: Partial<Job>[]
-})
+type ImageRequest = {
+  defaults?: Pick<Job, 'prompt' | 'images' | 'model' | 'size' | 'quality' |
+    'n' | 'background' | 'output_format' | 'save_to'>
+  requests: Job[]
+}
 ```
 
 #### Variations of one prompt
 
 ```json
 {
-  "action": "generate",
-  "prompt": "A sculptural table lamp in satin aluminium and translucent amber glass.",
-  "n": 4
+  "requests": [{
+    "action": "generate",
+    "prompt": "A sculptural table lamp in satin aluminium and translucent amber glass.",
+    "n": 4
+  }]
 }
 ```
 
@@ -135,14 +139,15 @@ type ImageRequest = Job | (Partial<Job> & {
 
 ```json
 {
-  "action": "edit",
-  "images": ["synthesizer.png"],
-  "quality": "high",
-  "size": "2048x2048",
+  "defaults": {
+    "images": ["synthesizer.png"],
+    "quality": "high",
+    "size": "2048x2048"
+  },
   "requests": [
-    {"prompt": "Design a matching compact camera."},
-    {"prompt": "Design a matching pocket radio."},
-    {"prompt": "Design a matching handheld game console."}
+    {"action": "edit", "prompt": "Design a matching compact camera."},
+    {"action": "edit", "prompt": "Design a matching pocket radio."},
+    {"action": "edit", "prompt": "Design a matching handheld game console."}
   ]
 }
 ```
@@ -151,11 +156,10 @@ type ImageRequest = Job | (Partial<Job> & {
 
 ```json
 {
-  "action": "generate",
-  "prompt": "An editorial product photograph of amber headphones.",
+  "defaults": {"prompt": "An editorial product photograph of amber headphones."},
   "requests": [
-    {"size": "1024x1024", "output_format": "png"},
-    {"size": "1536x1024", "output_format": "webp"}
+    {"action": "generate", "size": "1024x1024", "output_format": "png"},
+    {"action": "generate", "size": "1536x1024", "output_format": "webp"}
   ]
 }
 ```
@@ -164,7 +168,7 @@ type ImageRequest = Job | (Partial<Job> & {
 
 ### Tool response
 
-For a batch, `results` contains one entry per job, in input order. Each entry has a zero-based job `index` and an `ok` flag. Within a job, `files[].index` and `errors[].index` refer to the original image positions, also starting at zero.
+After execution, `results` contains one entry per job, in input order. Each entry has a zero-based job `index`, `status` (`succeeded`, `partial` or `failed`), `requested` and `saved` counts, and an `ok` flag. `billing` distinguishes `not_sent` from `may_be_billed`; it does not confirm a charge. Validation or approval failures before execution return a single error with `billing: "not_sent"`. Within a job, `files[].index` and `errors[].index` refer to the original image positions, also starting at zero.
 
 `ok: false` can still mean some images were saved. For example, if the second of two variations fails, `files` contains the first image at index `0` and `errors` describes the failure at index `1`. Check the saved files before considering another paid request.
 
@@ -174,18 +178,25 @@ For a batch, `results` contains one entry per job, in input order. Each entry ha
 ```json
 {
   "ok": true,
-  "files": [
-    {
+  "results": [{
+    "index": 0,
+    "ok": true,
+    "status": "succeeded",
+    "requested": 1,
+    "saved": 1,
+    "billing": "may_be_billed",
+    "files": [{
       "index": 0,
       "path": "/project/output/imagegen/image.png",
       "format": "png",
       "width": 2048,
       "height": 2048,
       "bytes": 4729184
-    }
-  ],
-  "usage": {"input_tokens": 283, "output_tokens": 3568},
-  "directive": "::openai-image{id=\"…\"}"
+    }],
+    "usage": {"input_tokens": 283, "output_tokens": 3568}
+  }],
+  "directive": "::openai-image{id=\"…\"}",
+  "directive_note": "To render the gallery card, output the exact directive on its own line without code fences."
 }
 ```
 

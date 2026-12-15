@@ -1,183 +1,16 @@
 {
   "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "requests"
+  ],
   "properties": {
-    "action": {
-      "type": "string",
-      "enum": [
-        "generate",
-        "edit"
-      ]
-    },
-    "background": {
-      "description": "Transparent needs PNG/WebP.",
-      "default": "auto",
-      "enum": [
-        "transparent",
-        "opaque",
-        "auto"
-      ],
-      "type": "string"
-    },
-    "complexity": {
-      "description": "Planning effort, not quality.",
-      "enum": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "type": "string"
-    },
-    "frame_count": {
-      "description": "GIF only.",
-      "maximum": 16,
-      "minimum": 2,
-      "type": "integer"
-    },
-    "frame_duration_ms": {
-      "description": "GIF only.",
-      "minimum": 20,
-      "type": "integer"
-    },
-    "images": {
-      "description": "Local PNG/JPEG/WebP paths for edits, including SVG output. No SVG inputs.",
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "minItems": 1,
-      "maxItems": 16
-    },
-    "input_fidelity": {
-      "description": "Edit only; omit for gpt-image-2 (always high).",
-      "enum": [
-        "high",
-        "low"
-      ],
-      "type": "string"
-    },
-    "markup": {
-      "description": "PNG with transparent pixels; match first image after orientation, each ≤16,777,216 pixels; excludes mask.",
-      "type": "string"
-    },
-    "mask": {
-      "description": "Local PNG with alpha, same dimensions as first image; excludes markup.",
-      "type": "string"
-    },
-    "model": {
-      "type": "string"
-    },
-    "moderation": {
-      "default": "auto",
-      "enum": [
-        "low",
-        "auto"
-      ],
-      "type": "string"
-    },
-    "n": {
-      "description": "Variations per prompt. SVG: 1.",
-      "default": 1,
-      "maximum": 10,
-      "minimum": 1,
-      "type": "integer"
-    },
-    "output_compression": {
-      "description": "JPEG/WebP only.",
-      "maximum": 100,
-      "minimum": 0,
-      "type": "integer"
-    },
-    "save_to": {
-      "description": "Overrides preference. Project: output/imagegen.",
-      "type": "string",
-      "enum": [
-        "thread",
-        "project"
-      ]
-    },
-    "output_dir": {
-      "description": "Local folder, relative to workspace or absolute. Excludes save_to.",
-      "type": "string"
-    },
-    "output_format": {
-      "default": "png",
-      "enum": [
-        "png",
-        "webp",
-        "jpeg",
-        "gif",
-        "svg"
-      ],
-      "type": "string"
-    },
-    "prompt": {
-      "description": "Required per job after merging.",
-      "maxLength": 32000,
-      "minLength": 1,
-      "type": "string"
-    },
-    "quality": {
-      "description": "gpt-image-2: auto, low, medium or high. 2.5/2.6 also support xhigh and max.",
-      "default": "auto",
-      "enum": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "auto"
-      ],
-      "type": "string"
-    },
-    "safety_identifier": {
-      "description": "Hashed user ID.",
-      "maxLength": 128,
-      "type": "string"
-    },
-    "size": {
-      "description": "auto or WIDTHxHEIGHT. GIF: positive multiples of 16; model limits apply. GPT Image 2/2.5/2.6 PNG/JPEG/WebP: sides divisible by 16, max 3840 px, aspect ratio up to 3:1, 655360–8294400 pixels.",
-      "type": "string"
-    },
-    "svg": {
-      "description": "SVG output only (generate or edit, n=1, no compression). Supply svg.model only when SVG model selection is enabled; otherwise omit svg.",
-      "additionalProperties": false,
-      "properties": {
-        "model": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "reasoning": {
-          "additionalProperties": false,
-          "properties": {
-            "effort": {
-              "enum": [
-                "none",
-                "minimal",
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max"
-              ],
-              "type": "string"
-            }
-          },
-          "type": "object"
-        }
-      },
-      "required": [
-        "model"
-      ],
-      "type": "object"
-    },
     "requests": {
       "type": "array",
       "minItems": 1,
-      "description": "Paid jobs inherit top-level fields. Override per job.",
+      "description": "One or more jobs. Each job overrides defaults for this call only.",
       "items": {
         "type": "object",
-        "required": [],
-        "additionalProperties": false,
         "properties": {
           "action": {
             "type": "string",
@@ -187,6 +20,7 @@
             ]
           },
           "background": {
+            "description": "Transparent needs PNG/WebP.",
             "enum": [
               "transparent",
               "opaque",
@@ -195,6 +29,7 @@
             "type": "string"
           },
           "complexity": {
+            "description": "Planning effort, not quality.",
             "enum": [
               "low",
               "medium",
@@ -203,15 +38,18 @@
             "type": "string"
           },
           "frame_count": {
+            "description": "GIF only.",
             "maximum": 16,
             "minimum": 2,
             "type": "integer"
           },
           "frame_duration_ms": {
+            "description": "GIF only.",
             "minimum": 20,
             "type": "integer"
           },
           "images": {
+            "description": "Required for edits: local PNG/JPEG/WebP only, including for SVG output.",
             "type": "array",
             "items": {
               "type": "string"
@@ -220,6 +58,7 @@
             "maxItems": 16
           },
           "input_fidelity": {
+            "description": "Edit only; omit for gpt-image-2 (always high).",
             "enum": [
               "high",
               "low"
@@ -227,9 +66,11 @@
             "type": "string"
           },
           "markup": {
+            "description": "Transparent PNG overlay matching oriented first image; ≤16777216 px each. No mask.",
             "type": "string"
           },
           "mask": {
+            "description": "Alpha PNG matching first image dimensions. No markup.",
             "type": "string"
           },
           "model": {
@@ -243,24 +84,20 @@
             "type": "string"
           },
           "n": {
+            "description": "Variations per prompt. SVG: 1.",
             "maximum": 10,
             "minimum": 1,
             "type": "integer"
           },
           "output_compression": {
+            "description": "JPEG/WebP only.",
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
           },
           "save_to": {
             "type": "string",
-            "enum": [
-              "thread",
-              "project"
-            ]
-          },
-          "output_dir": {
-            "type": "string"
+            "description": "thread, project (output/imagegen), or explicit path (./icons, assets/img, /absolute/path)."
           },
           "output_format": {
             "enum": [
@@ -273,11 +110,13 @@
             "type": "string"
           },
           "prompt": {
+            "description": "Required per job after merging.",
             "maxLength": 32000,
             "minLength": 1,
             "type": "string"
           },
           "quality": {
+            "description": "xhigh/max require 2.5/2.6.",
             "enum": [
               "low",
               "medium",
@@ -288,19 +127,13 @@
             ],
             "type": "string"
           },
-          "safety_identifier": {
-            "maxLength": 128,
-            "type": "string"
-          },
           "size": {
+            "description": "auto or WxH. GIF: multiples of 16, model limits apply. GPT Image 2/2.5/2.6 PNG/JPEG/WebP: multiples of 16, ≤3840 per side, ≤3:1, 655360–8294400 px.",
             "type": "string"
           },
           "svg": {
+            "description": "SVG only; no compression. Omit unless SVG model selection enabled.",
             "additionalProperties": false,
-            "required": [
-              "model"
-            ],
-            "type": "object",
             "properties": {
               "model": {
                 "minLength": 1,
@@ -308,7 +141,6 @@
               },
               "reasoning": {
                 "additionalProperties": false,
-                "type": "object",
                 "properties": {
                   "effort": {
                     "enum": [
@@ -322,16 +154,83 @@
                     ],
                     "type": "string"
                   }
-                }
+                },
+                "type": "object"
               }
-            }
+            },
+            "required": [
+              "model"
+            ],
+            "type": "object"
           }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "maxLength": 32000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "size": {
+          "type": "string"
+        },
+        "quality": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "output_format": {
+          "enum": [
+            "png",
+            "webp",
+            "jpeg",
+            "gif",
+            "svg"
+          ],
+          "type": "string"
+        },
+        "background": {
+          "enum": [
+            "transparent",
+            "opaque",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "save_to": {
+          "type": "string"
+        },
+        "n": {
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
         }
       }
     }
-  },
-  "required": [
-    "action"
-  ],
-  "additionalProperties": false
+  }
 }

@@ -30,8 +30,8 @@ export async function publish(bb: BbPluginApi, threadId: string, prompt: string,
   try {
     const id = randomUUID();
     const card: Stored = {prompt, elapsedMs, files:[], originals:[]};
-    const files = prompts ? [] : result.files;
-    if (prompts) {
+    const files = prompts?.length === 1 ? result.results[0].files : prompts ? [] : result.files;
+    if (prompts && prompts.length > 1) {
       card.groups=prompts.map((text,index)=>{
         const job=result.results[index];
         const offset=files.length;
@@ -49,9 +49,10 @@ export async function publish(bb: BbPluginApi, threadId: string, prompt: string,
     }
     await bb.storage.kv.set(`card:${threadId}:${id}`,card);
     result.directive = `::openai-image{id="${id}"}`;
+    result.directive_note = 'To render the gallery card, output the exact directive on its own line without code fences.';
   } catch {
     // Never turn a paid success into an error that could trigger a retry.
-    result.warnings = [...(result.warnings ?? []), 'Card unavailable. Show the saved files instead. Do not regenerate.'];
+    result.warnings = [...(result.warnings ?? []), 'Card unavailable. Saved files are listed in the result.'];
   }
   return JSON.stringify(result);
 }

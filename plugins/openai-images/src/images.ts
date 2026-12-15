@@ -834,7 +834,7 @@ async function persistResponse(
 	}
 	return {
 		files, usage: tokenUsage(payload.usage), svg_usage: tokenUsage(payload.svg_usage),
-		...(errors.length ? { errors, error: "Some images failed. Request may have been billed. Do not retry automatically." } : {}),
+		...(errors.length ? { errors, error: "Some images failed. Request may have been billed. Retrying may incur additional charges." } : {}),
 	};
 }
 

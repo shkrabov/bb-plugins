@@ -1,5 +1,5 @@
-// OpenAI Images tool contract; validated before reading credentials.
-export const single = {
+// No JSON Schema defaults: adapters must not fill omitted overrides before merging.
+const job = {
   "type": "object",
   "properties": {
     "action": {
@@ -11,7 +11,6 @@ export const single = {
     },
     "background": {
       "description": "Transparent needs PNG/WebP.",
-      "default": "auto",
       "enum": [
         "transparent",
         "opaque",
@@ -40,7 +39,7 @@ export const single = {
       "type": "integer"
     },
     "images": {
-      "description": "Local PNG/JPEG/WebP paths for edits, including SVG output. No SVG inputs.",
+      "description": "Required for edits: local PNG/JPEG/WebP only, including for SVG output.",
       "type": "array",
       "items": {
         "type": "string"
@@ -57,18 +56,17 @@ export const single = {
       "type": "string"
     },
     "markup": {
-      "description": "PNG with transparent pixels; match first image after orientation, each ≤16,777,216 pixels; excludes mask.",
+      "description": "Transparent PNG overlay matching oriented first image; ≤16777216 px each. No mask.",
       "type": "string"
     },
     "mask": {
-      "description": "Local PNG with alpha, same dimensions as first image; excludes markup.",
+      "description": "Alpha PNG matching first image dimensions. No markup.",
       "type": "string"
     },
     "model": {
       "type": "string"
     },
     "moderation": {
-      "default": "auto",
       "enum": [
         "low",
         "auto"
@@ -77,7 +75,6 @@ export const single = {
     },
     "n": {
       "description": "Variations per prompt. SVG: 1.",
-      "default": 1,
       "maximum": 10,
       "minimum": 1,
       "type": "integer"
@@ -89,16 +86,10 @@ export const single = {
       "type": "integer"
     },
     "save_to": {
-      "description": "Overrides preference. Project: output/imagegen.",
       "type": "string",
-      "enum": ["thread", "project"]
-    },
-    "output_dir": {
-      "description": "Local folder, relative to workspace or absolute. Excludes save_to.",
-      "type": "string"
+      "description": "thread, project (output/imagegen), or explicit path (./icons, assets/img, /absolute/path)."
     },
     "output_format": {
-      "default": "png",
       "enum": [
         "png",
         "webp",
@@ -115,8 +106,7 @@ export const single = {
       "type": "string"
     },
     "quality": {
-      "description": "gpt-image-2: auto, low, medium or high. 2.5/2.6 also support xhigh and max.",
-      "default": "auto",
+      "description": "xhigh/max require 2.5/2.6.",
       "enum": [
         "low",
         "medium",
@@ -127,17 +117,12 @@ export const single = {
       ],
       "type": "string"
     },
-    "safety_identifier": {
-      "description": "Hashed user ID.",
-      "maxLength": 128,
-      "type": "string"
-    },
     "size": {
-      "description": "auto or WIDTHxHEIGHT. GIF: positive multiples of 16; model limits apply. GPT Image 2/2.5/2.6 PNG/JPEG/WebP: sides divisible by 16, max 3840 px, aspect ratio up to 3:1, 655360–8294400 pixels.",
+      "description": "auto or WxH. GIF: multiples of 16, model limits apply. GPT Image 2/2.5/2.6 PNG/JPEG/WebP: multiples of 16, ≤3840 per side, ≤3:1, 655360–8294400 px.",
       "type": "string"
     },
     "svg": {
-      "description": "SVG output only (generate or edit, n=1, no compression). Supply svg.model only when SVG model selection is enabled; otherwise omit svg.",
+      "description": "SVG only; no compression. Omit unless SVG model selection enabled.",
       "additionalProperties": false,
       "properties": {
         "model": {
@@ -170,31 +155,30 @@ export const single = {
     }
   },
   "required": [
-    "action",
-    "prompt"
+    "action"
   ],
   "additionalProperties": false
 };
 
-// The Pi bridge does not resolve $ref. Reuse all validation rules, but don't
-// repeat field documentation or inject defaults into inherited overrides.
-function overrides(schema:Record<string,unknown>):Record<string,unknown> {
-  const {description:_,default:__,properties,...rules}=schema;
-  if (properties) rules.properties=Object.fromEntries(
-    Object.entries(properties as Record<string,Record<string,unknown>>).map(([key,value])=>[key,overrides(value)]),
-  );
-  return rules;
-}
+export const single = {...job, required: ['action', 'prompt']};
+
+// Keep shared fields explicit for adapters that cannot resolve JSON Schema references.
+const shared = ['prompt', 'images', 'size', 'quality', 'model', 'output_format', 'background', 'save_to', 'n'] as const;
+const defaults = Object.fromEntries(shared.map(key => {
+  const {description, ...rules}: {description?: string; type: string} = job.properties[key];
+  return [key, rules];
+}));
 
 export default {
-  ...single,
-  required: ['action'],
+  type: 'object',
+  additionalProperties: false,
+  required: ['requests'],
   properties: {
-    ...single.properties,
     requests: {
-      type:'array', minItems:1,
-      description:'Paid jobs inherit top-level fields. Override per job.',
-      items:overrides({...single,required:[]}),
+      type: 'array', minItems: 1,
+      description: 'One or more jobs. Each job overrides defaults for this call only.',
+      items: job,
     },
+    defaults: {type: 'object', additionalProperties: false, properties: defaults},
   },
 };

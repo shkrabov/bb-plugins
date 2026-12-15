@@ -44,7 +44,7 @@ const ctx = {threadId:'test',signal:new AbortController().signal};
 test('validate before reading credentials',async()=>{
   const {tool}=await fixture();
   for(const args of [{action:'generate',prompt:'hi',other:1},{action:'generate',prompt:'hi',n:0},{action:'generate',prompt:'hi',quality:'bad'}]) {
-    const r=await tool.execute(args,ctx);
+    const r=await tool.execute({requests:[args]},ctx);
     assert.match(r.content[0].text,/request/);
   }
 });
@@ -54,18 +54,18 @@ test('all local providers including Pi', async () => {
   assert.deepEqual((await fixture('remote')).list('codex'),[]);
 });
 test('recheck machine on invocation',async()=>{
-  const r=await (await fixture('remote')).tool.execute({action:'generate',prompt:'test'},ctx);
+  const r=await (await fixture('remote')).tool.execute({requests:[{action:'generate',prompt:'test'}]},ctx);
   assert.match(r.content[0].text,/Local workspace/);
 });
 test('plugin rejects missing inputs before network',async()=>{
-  const r=await (await fixture()).tool.execute({action:'edit',prompt:'test'},ctx);
+  const r=await (await fixture()).tool.execute({requests:[{action:'edit',prompt:'test'}]},ctx);
   assert.equal(r.isError,true);
   assert.match(r.content[0].text,/edit requires images/);
 });
 test('no maintenance requests or cancelled calls',async()=>{
   const {tool}=await fixture();
-  assert.equal((await tool.execute({action:'audit_upstream_changes'},ctx)).isError,true);
-  assert.match((await tool.execute({action:'edit'},{...ctx,signal:AbortSignal.abort()})).content[0].text,/abort/i);
+  assert.equal((await tool.execute({requests:[{action:'audit_upstream_changes'}]},ctx)).isError,true);
+  assert.match((await tool.execute({requests:[{action:'edit'}]},{...ctx,signal:AbortSignal.abort()})).content[0].text,/abort/i);
 });
 
 import {publish, registerCards} from './cards.ts';
@@ -104,7 +104,7 @@ test('native Pi tool to persisted card with mocked OpenAI, no external process',
   const {tool}=await fixture(local,storage,{},approved);
   const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
   const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({data:[{b64_json:png}]}));
-  const result=await tool.execute({action:'generate',prompt:'fox',output_format:'png'},ctx);
+  const result=await tool.execute({requests:[{action:'generate',prompt:'fox',output_format:'png'}]},ctx);
   assert.equal(fetch.mock.callCount(),1);
   assert.equal(typeof result,'string',JSON.stringify(result));
   assert.match(JSON.parse(result).directive,/^::openai-image/);
@@ -126,7 +126,7 @@ test('invalid raster size in any job blocks the entire batch before approval',as
   const f=await fixture(local,storage,{apiKey:'mock',model:'gpt-image-2.6-flare'},approved);
   for(const [size,reason] of [['00x1024',/positive/],['1920x1080',/multiples of 16/],
     ['3856x1600',/3840/],['512x1552',/3:1/],['1552x512',/3:1/],['512x512',/area/],['3840x2176',/area/]]) {
-    const result=await f.tool.execute({...request,size:'auto',requests:[{},{size}]},ctx);
+    const result=await f.tool.execute({defaults:{size:'auto'},requests:[request,{...request,size}]},ctx);
     assert.equal(result.isError,true);
     assert.match(result.content[0].text,reason);
     assert.match(result.content[0].text,new RegExp(size));
@@ -144,7 +144,7 @@ test('edit jobs share immutable uploads only within one approval',async t=>{
     return approved();
   });
   const edit={action:'edit',prompt:'edit',images:['shared.png']};
-  await f.tool.execute({...edit,requests:[{mask:input},{images:['./shared.png',input],markup:input}]},ctx);
+  await f.tool.execute({defaults:{images:edit.images,prompt:edit.prompt},requests:[{action:'edit',mask:input},{action:'edit',images:['./shared.png',input],markup:input}]},ctx);
   assert.equal(f.requests.length,1);
   assert.equal(network.mock.callCount(),2);
   const forms=network.mock.calls.map(c=>c.arguments[1].body);
@@ -154,7 +154,7 @@ test('edit jobs share immutable uploads only within one approval',async t=>{
   assert.equal(Buffer.from(await file.arrayBuffer()).toString('base64'),png);
   assert.equal(b.getAll('image[]').length,2);
   for(const entry of [a.get('mask'),...b.getAll('image[]'),b.get('markup')]) assert.equal(entry,file);
-  assert.equal((await f.tool.execute(edit,ctx)).isError,true);
+  assert.equal((await f.tool.execute({requests:[edit]},ctx)).isError,true);
   assert.equal(network.mock.callCount(),2);
 });
 
@@ -167,7 +167,7 @@ test('cached references still obey mask size and format limits',async t=>{
     [Buffer.from('ffd8ffe000040000ffd9','hex'),/mask must be png/],
   ]) {
     await writeFile(source,bytes);
-    const result=await f.tool.execute({action:'edit',prompt:'edit',images:[source],requests:[{},{mask:source}]},ctx);
+    const result=await f.tool.execute({defaults:{prompt:'edit',images:[source]},requests:[{action:'edit'},{action:'edit',mask:source}]},ctx);
     assert.match(result.content[0].text,reason);
   }
   assert.equal(f.requests.length,0);
@@ -177,7 +177,7 @@ test('GIF dimensions are validated independently of raster limits',async t=>{
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock'});
   for(const size of ['0x16','16x00','17x32','512x513','auto','16x4096']) {
-    await f.tool.execute({...request,output_format:'gif',size},ctx);
+    await f.tool.execute({requests:[{...request,output_format:'gif',size}]},ctx);
   }
   assert.deepEqual(f.requests.map(r=>r.payload.size),['auto','16x4096']);
   assert.equal(network.mock.callCount(),0);
@@ -189,7 +189,7 @@ test('raster boundaries are inclusive and do not constrain GIF, SVG or other mod
     {size:'2160x3840',model:'gpt-image-2'},{size:'1536x512',model:'gpt-image-2.5-flare'},
     {size:'512x512',model:'other'},{size:'512x512',output_format:'gif',frame_count:3,frame_duration_ms:100},
     {size:'512x512',output_format:'svg'}]) {
-    const result=await f.tool.execute({...request,...fields},ctx);
+    const result=await f.tool.execute({requests:[{...request,...fields}]},ctx);
     assert.match(result.content[0].text,/request cancelled/);
   }
   assert.equal(f.requests.length,8);
@@ -199,8 +199,8 @@ test('raster boundaries are inclusive and do not constrain GIF, SVG or other mod
 test('batch validates every job before requesting approval or spending',async t=>{
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock'},approved);
-  for(const requests of [[],[{}, {prompt:' '}],[{}, {action:'edit'}],[{requests:[{}]}]]) {
-    assert.equal((await f.tool.execute({...request,requests},ctx)).isError,true);
+  for(const requests of [[],[request, {...request,prompt:' '}],[request, {action:'edit'}],[{...request,requests:[{}]}],[{prompt:'missing action'}]]) {
+    assert.equal((await f.tool.execute({defaults:{prompt:'fox'},requests},ctx)).isError,true);
   }
   assert.equal(f.requests.length,0);
   assert.equal(network.mock.callCount(),0);
@@ -209,23 +209,24 @@ test('batch validates every job before requesting approval or spending',async t=
 test('a series can exceed ten jobs and ten images while each n stays within API limits',async t=>{
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock'},approved);
-  const requests=Array.from({length:11},(_,i)=>({prompt:'design '+i}));
-  const result=JSON.parse(await f.tool.execute({action:'generate',requests},ctx));
+  const requests=Array.from({length:11},(_,i)=>({action:'generate',prompt:'design '+i}));
+  const result=JSON.parse(await f.tool.execute({requests},ctx));
   assert.equal(f.requests.length,1);
   assert.equal(f.requests[0].title,'Generate 11 images?');
   assert.equal(network.mock.callCount(),11);
   assert.equal(result.results.length,11);
   assert.equal(result.ok,true);
-  assert.equal((await f.tool.execute({...request,requests:[{n:11}]},ctx)).isError,true);
+  assert.equal((await f.tool.execute({requests:[{...request,n:11}]},ctx)).isError,true);
   assert.equal(network.mock.callCount(),11);
 });
 
 test('one approval covers all distinct jobs, cancellation sends none',async t=>{
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock'});
-  const result=await f.tool.execute({action:'generate',quality:'low',requests:[{prompt:'one'},{prompt:'two',n:2,quality:'high'}]},ctx);
+  const result=await f.tool.execute({defaults:{quality:'low'},requests:[{action:'generate',prompt:'one'},{action:'generate',prompt:'two',n:2,quality:'high'}]},ctx);
   assert.equal(result.isError,true);
   assert.equal(f.requests.length,1);
+  assert.equal(JSON.parse(result.content[0].text).billing,'not_sent');
   assert.equal(f.requests[0].title,'Generate 3 images?');
   assert.deepEqual(f.requests[0].payload.jobs.map(j=>[j.prompt,j.quality]),[['one','low'],['two','high']]);
   assert.equal(network.mock.callCount(),0);
@@ -241,8 +242,11 @@ test('partial variations retain source indices, usage, request IDs and batch gal
     return Response.json({data,usage:{total_tokens:5,raw:'private'},svg_usage:{total_tokens:7}},
       {headers:{'x-request-id':'req_test'}});
   });
-  const result=JSON.parse(await f.tool.execute({...request,n:2,requests:[{prompt:'first'},{prompt:'none'},{}]},ctx));
+  const result=JSON.parse(await f.tool.execute({defaults:{n:2,prompt:'fox'},requests:[{action:'generate',prompt:'first'},{action:'generate',prompt:'none'},{action:'generate'}]},ctx));
   assert.equal(result.ok,false);
+  assert.deepEqual(result.results.map(r=>[r.status,r.requested,r.saved,r.billing]),[
+    ['partial',2,1,'may_be_billed'],['failed',2,0,'may_be_billed'],['partial',2,1,'may_be_billed']
+  ]);
   assert.deepEqual(result.results.map(r=>r.files.map(file=>file.index)),[[1],[],[0]]);
   assert.deepEqual(result.results.map(r=>r.errors.map(e=>e.index)),[[0],[0,1],[1]]);
   for(const job of result.results) {
@@ -254,7 +258,7 @@ test('partial variations retain source indices, usage, request IDs and batch gal
   assert.ok(!JSON.stringify(result).includes('private'));
   const card=[...storage.kv.entries()].find(([key])=>key.startsWith('card:'))[1];
   assert.deepEqual(card.groups.map(g=>[g.offset,g.count]),[[0,1],[1,0],[1,1]]);
-  const empty=await f.tool.execute({...request,n:2,prompt:'none'},ctx);
+  const empty=await f.tool.execute({requests:[{...request,n:2,prompt:'none'}]},ctx);
   assert.equal(empty.isError,true);
   assert.equal(JSON.parse(empty.content[0].text).directive,undefined);
   assert.equal(network.mock.callCount(),4);
@@ -274,10 +278,10 @@ test('a write failure does not hide earlier or later saved variations',async t=>
     return write.apply(this,args);
   });
   network.mock.mockImplementation(async()=>Response.json({data:Array(3).fill({b64_json:png})}));
-  const result=JSON.parse(await f.tool.execute({...request,n:3},ctx));
+  const result=JSON.parse(await f.tool.execute({requests:[{...request,n:3}]},ctx));
   assert.equal(result.ok,false);
-  assert.deepEqual(result.files.map(file=>file.index),[0,2]);
-  assert.deepEqual(result.errors,[{index:1,error:'Could not save image'}]);
+  assert.deepEqual(result.results[0].files.map(file=>file.index),[0,2]);
+  assert.deepEqual(result.results[0].errors,[{index:1,error:'Could not save image'}]);
   assert.ok(result.directive);
   assert.equal(network.mock.callCount(),1);
 });
@@ -289,7 +293,7 @@ test('batch preserves prompt order, groups and successful files across failures 
     if(args.prompt==='bad') return Response.json({error:{message:'private detail'}}, {status:429});
     return Response.json({data:Array.from({length:args.n},()=>({b64_json:png}))});
   });
-  const result=JSON.parse(await f.tool.execute({...request,requests:[{n:2},{prompt:'bad'},{quality:'high'}]},ctx));
+  const result=JSON.parse(await f.tool.execute({requests:[{...request,n:2},{...request,prompt:'bad'},{...request,quality:'high'}]},ctx));
   assert.equal(f.requests.length,1);
   assert.equal(network.mock.callCount(),3);
   assert.equal(result.ok,false);
@@ -309,9 +313,9 @@ test('migration preserves settings, never reimports a replaced or cleared key, k
   await writeFile(path,JSON.stringify(old),{mode:0o600});
   const {values,tool,requests}=await fixture(local,storage,{},approved);
   assert.deepEqual(values,{apiKey:old.apiKey,model:'custom',saveTo:'legacy',confirm:'always'});
-  const result=JSON.parse(await tool.execute(request,ctx));
+  const result=JSON.parse(await tool.execute({requests:[request]},ctx));
   assert.equal(requests.length,1);
-  assert.ok(result.files[0].path.startsWith(join(dir,'art')+'/'));
+  assert.ok(result.results[0].files[0].path.startsWith(join(dir,'art')+'/'));
   assert.equal(storage.kv.get('settings-v4').timeoutMs,10000);
   assert.ok(!JSON.stringify([...storage.kv]).includes(old.apiKey));
   const {readFile}=await import('node:fs/promises');
@@ -341,13 +345,13 @@ test('default policy rejects missing or forged consent; no fetch on cancel, time
     const f=await fixture(local,storage,{apiKey:'mock'},answer);
     assert.equal(f.values.confirm,'always');
     assert.equal(f.values.saveTo,'thread');
-    assert.equal((await f.tool.execute({...request,confirm:'never'},ctx)).isError,true);
-    assert.equal((await f.tool.execute(request,ctx)).isError,true);
+    assert.equal((await f.tool.execute({requests:[{...request,confirm:'never'}]},ctx)).isError,true);
+    assert.equal((await f.tool.execute({requests:[request]},ctx)).isError,true);
     assert.equal(f.requests.length,1);
   }
   const ctrl=new AbortController();
   const f=await fixture(local,storage,{apiKey:'mock'},()=>{ctrl.abort();return approved()});
-  assert.equal((await f.tool.execute(request,{...ctx,signal:ctrl.signal})).isError,true);
+  assert.equal((await f.tool.execute({requests:[request]},{...ctx,signal:ctrl.signal})).isError,true);
   assert.equal(network.mock.callCount(),0);
 });
 
@@ -360,8 +364,8 @@ test('approval matches final request, defaults, explicit overrides and retained 
     assert.equal(network.mock.callCount(),0);
     return approved();
   });
-  const result=JSON.parse(await f.tool.execute({action:'edit',images:['photo.png'],prompt:'edit this',n:2,quality:'low',size:'1024x1024'},ctx));
-  assert.ok(result.files[0].path.startsWith(join(dir,'test','images')+'/'));
+  const result=JSON.parse(await f.tool.execute({requests:[{action:'edit',images:['photo.png'],prompt:'edit this',n:2,quality:'low',size:'1024x1024'}]},ctx));
+  assert.ok(result.results[0].files[0].path.startsWith(join(dir,'test','images')+'/'));
   assert.equal(f.tool.presentation.icon.glyph,'Palette');
   assert.equal(f.requests[0].presentation.icon.glyph,'Palette');
   assert.equal(f.requests[0].describeSubmission('approve').title,'OpenAI API · Image generation');
@@ -372,8 +376,8 @@ test('approval matches final request, defaults, explicit overrides and retained 
   const form=network.mock.calls[0].arguments[1].body;
   assert.equal(Buffer.from(await form.get('image[]').arrayBuffer()).toString('base64'),png);
   const g=await fixture(local,storage,{apiKey:'mock'},approved);
-  const next=JSON.parse(await g.tool.execute({...request,model:'chosen',save_to:'project'},ctx));
-  assert.ok(next.files[0].path.startsWith(join(dir,'output/imagegen')+'/'));
+  const next=JSON.parse(await g.tool.execute({requests:[{...request,model:'chosen',save_to:'project'}]},ctx));
+  assert.ok(next.results[0].files[0].path.startsWith(join(dir,'output/imagegen')+'/'));
   assert.equal(g.requests[0].describeSubmission('approve').title,'OpenAI API · Image generation');
   assert.equal(g.requests[0].payload.model,'chosen');
   assert.equal(JSON.parse(network.mock.calls[1].arguments[1].body).model,'chosen');
@@ -382,8 +386,8 @@ test('approval matches final request, defaults, explicit overrides and retained 
 test('explicit once never grants future requests, even in thread mode',async t=>{
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock',confirm:'thread'},()=>({outcome:'submitted',value:'allow-once'}));
-  await f.tool.execute(request,ctx);
-  await f.tool.execute(request,ctx);
+  await f.tool.execute({requests:[request]},ctx);
+  await f.tool.execute({requests:[request]},ctx);
   assert.equal(f.requests.length,2);
   assert.equal(network.mock.callCount(),2);
   assert.equal(f.values.confirm,'thread');
@@ -393,12 +397,12 @@ test('thread override is scoped, survives reload and resets with the key',async 
   const {storage,network}=await sandbox(t);
   const values={apiKey:'mock',confirm:'always'};
   const f=await fixture(local,storage,values,()=>({outcome:'submitted',value:'allow-thread'}));
-  await f.tool.execute(request,ctx);
+  await f.tool.execute({requests:[request]},ctx);
   const g=await fixture(local,storage,values);
-  await g.tool.execute(request,ctx);
-  await g.tool.execute(request,{...ctx,threadId:'other'});
+  await g.tool.execute({requests:[request]},ctx);
+  await g.tool.execute({requests:[request]},{...ctx,threadId:'other'});
   g.change({apiKey:'changed'});
-  await g.tool.execute(request,ctx);
+  await g.tool.execute({requests:[request]},ctx);
   assert.equal(g.requests.length,2);
   assert.equal(network.mock.callCount(),2);
   assert.equal(values.confirm,'always');
@@ -408,10 +412,10 @@ test('global approval changes only confirmation and sends the current request on
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock'},()=>({outcome:'submitted',value:'allow-all'}));
   const before={...f.values};
-  await f.tool.execute(request,ctx);
+  await f.tool.execute({requests:[request]},ctx);
   assert.deepEqual(f.values,{...before,confirm:'never'});
   assert.equal(network.mock.callCount(),1);
-  await f.tool.execute(request,{...ctx,threadId:'other'});
+  await f.tool.execute({requests:[request]},{...ctx,threadId:'other'});
   assert.equal(network.mock.callCount(),2);
   assert.equal(f.requests.length,1);
 });
@@ -422,9 +426,9 @@ test('stale or malformed approval cannot disable prompts',async t=>{
     f.change({model:'other'});
     return {outcome:'submitted',value:'allow-all'};
   });
-  await f.tool.execute(request,ctx);
+  await f.tool.execute({requests:[request]},ctx);
   const g=await fixture(local,storage,f.values,()=>({outcome:'submitted',value:['allow-all']}));
-  await g.tool.execute(request,ctx);
+  await g.tool.execute({requests:[request]},ctx);
   assert.equal(g.values.confirm,'always');
   assert.equal(network.mock.callCount(),0);
 });
@@ -432,18 +436,18 @@ test('once per thread survives reload, resets on policy/key change, never bypass
   const {storage,network}=await sandbox(t);
   const values={apiKey:'mock',confirm:'thread'};
   const f=await fixture(local,storage,values,approved);
-  await f.tool.execute(request,ctx);
-  await f.tool.execute(request,ctx);
+  await f.tool.execute({requests:[request]},ctx);
+  await f.tool.execute({requests:[request]},ctx);
   assert.equal(f.requests.length,1);
   const g=await fixture(local,storage,values,approved);
-  await g.tool.execute(request,ctx);
+  await g.tool.execute({requests:[request]},ctx);
   assert.equal(g.requests.length,0);
-  await g.tool.execute(request,{...ctx,threadId:'other'});
+  await g.tool.execute({requests:[request]},{...ctx,threadId:'other'});
   g.change({apiKey:'new'});
-  await g.tool.execute(request,ctx);
+  await g.tool.execute({requests:[request]},ctx);
   g.change({confirm:'always'});
-  await g.tool.execute(request,ctx);
-  await g.tool.execute(request,ctx);
+  await g.tool.execute({requests:[request]},ctx);
+  await g.tool.execute({requests:[request]},ctx);
   assert.equal(g.requests.length,4);
   assert.equal(network.mock.callCount(),7);
 });
@@ -467,10 +471,10 @@ test('Verify only reads models, handles access denial without exposing key or ra
 test('reject remote locations, changed settings and conflicting overrides before sending',async t=>{
   const {storage,network}=await sandbox(t);
   const f=await fixture(local,storage,{apiKey:'mock'},()=>{f.change({model:'new'});return approved()});
-  for (const args of [{output_dir:'https://example.org'},{output_dir:'//server/share'},{save_to:'project',output_dir:'art'},{}])
-    assert.equal((await f.tool.execute({...request,...args},ctx)).isError,true);
+  for (const args of [{save_to:'https://example.org'},{save_to:'//server/share'},{save_to:'workspace'},{save_to:'project',output_dir:'art'},{}])
+    assert.equal((await f.tool.execute({requests:[{...request,...args}]},ctx)).isError,true);
   f.bb.sdk.threads.storageLocation=async()=>({hostId:'remote',storageRootPath:'/remote'});
-  assert.equal((await f.tool.execute(request,ctx)).isError,true);
+  assert.equal((await f.tool.execute({requests:[request]},ctx)).isError,true);
   assert.equal(f.requests.length,1);
   assert.equal(network.mock.callCount(),0);
 });
@@ -509,7 +513,7 @@ test('legacy symlinks are refused; missing credentials never trigger a request',
   await assert.rejects(fixture(local,storage),/Cannot migrate/);
   await rm(path);
   const f=await fixture(local,storage);
-  assert.match((await f.tool.execute(request,ctx)).content[0].text,/API key/);
+  assert.match((await f.tool.execute({requests:[request]},ctx)).content[0].text,/API key/);
   assert.equal(f.requests.length,0);
   assert.equal(network.mock.callCount(),0);
 });
@@ -519,7 +523,7 @@ test('approval wait does not count toward card duration',async t=>{
   let clock=0;
   t.mock.method(performance,'now',()=>clock);
   const f=await fixture(local,storage,{apiKey:'mock'},()=>{clock+=90000;return approved()});
-  await f.tool.execute(request,ctx);
+  await f.tool.execute({requests:[request]},ctx);
   const card=[...storage.kv.entries()].find(([k])=>k.startsWith('card:'))[1];
   assert.equal(card.elapsedMs,0);
 });
@@ -570,8 +574,12 @@ test('timer is absent during approval, visible during fetch and cleared on netwo
     sample=read(ctx);
     throw new Error('test failure');
   });
-  const result=await f.tool.execute({...request,n:4},ctx);
+  const result=await f.tool.execute({requests:[{...request,n:4}]},ctx);
   assert.equal(result.isError,true);
+  const [job]=JSON.parse(result.content[0].text).results;
+  assert.equal(job.billing,'may_be_billed');
+  assert.match(job.error,/additional charges/);
+  assert.equal(network.mock.callCount(),1);
   assert.equal(sample.images,4);
   assert.equal(sample.completed,0);
   assert.equal(read(ctx),null);
@@ -595,8 +603,49 @@ test('all jobs start before any response, then abort clears progress',async t=>{
     await gate.promise;
     return Response.json({data:[{b64_json:png}]});
   });
-  await f.tool.execute({...request,requests:[{},{},{}]},{...ctx,signal:controller.signal});
+  await f.tool.execute({requests:[request,request,request]},{...ctx,signal:controller.signal});
   assert.equal(samples[2].images,3);
   assert.deepEqual(samples.map(s=>s.completed),[0,0,0]);
   assert.equal(read(ctx),null);
+});
+
+test('published schema and tool contract agree',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const {tool}=await fixture();
+  assert.equal(tool.instructions,undefined);
+  assert.deepEqual(tool.parameters,JSON.parse(await readFile(new URL('./openai_images.schema.json',import.meta.url))));
+});
+
+test('reject invalid defaults and incompatible merged jobs before approval',async t=>{
+  const {storage,network}=await sandbox(t);
+  const {tool,requests}=await fixture(local,storage,{apiKey:'mock'},approved);
+  for (const input of [
+    request,
+    {defaults:{action:'generate'},requests:[request]},
+    {defaults:{mask:'mask.png'},requests:[request]},
+    {defaults:{images:['ref.png']},requests:[request]},
+    {defaults:{n:2},requests:[request,{...request,output_format:'svg'}]},
+    {requests:[{...request,safety_identifier:'abc'}]},
+    {requests:[{...request,save_to:'workspace'}]},
+  ]) {
+    const result=await tool.execute(input,ctx);
+    assert.equal(result.isError,true);
+    assert.equal(JSON.parse(result.content[0].text).billing,'not_sent');
+  }
+  assert.equal(requests.length,0);
+  assert.equal(network.mock.callCount(),0);
+});
+
+test('explicit paths override shared destinations; jobs keep their own results',async t=>{
+  const {storage,network,dir}=await sandbox(t);
+  const {tool}=await fixture(local,storage,{apiKey:'mock'},approved);
+  const result=JSON.parse(await tool.execute({
+    defaults:{save_to:'./project',prompt:'shared'},
+    requests:[{action:'generate'},{...request,save_to:'assets/icons'}]
+  },ctx));
+  assert.deepEqual(result.results.map(r=>r.status),['succeeded','succeeded']);
+  assert.ok(result.results[0].files[0].path.startsWith(join(dir,'project')+'/'));
+  assert.ok(result.results[1].files[0].path.startsWith(join(dir,'assets/icons')+'/'));
+  assert.match(result.directive_note,/gallery/);
+  assert.equal(network.mock.callCount(),2);
 });

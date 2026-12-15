@@ -11,6 +11,19 @@ import {registerProgress} from './progress.ts';
 import { publish, registerCards } from './cards.ts';
 
 
+function failure(reason:string,started:boolean) {
+  return started
+    ? {billing:'may_be_billed' as const,error:reason+' Request may have been billed. Retrying may incur additional charges.'}
+    : {billing:'not_sent' as const,error:reason+' Request not sent. No charge incurred.'};
+}
+
+function validateDestination(value:string) {
+  if (value === 'project' || value === 'thread') return;
+  localPath(value);
+  if (!value.includes('/') && !value.includes(sep))
+    throw new Error('save_to requires project, thread or an explicit path such as ./images.');
+}
+
 async function workspace(bb:BbPluginApi, threadId:string, signal:AbortSignal) {
   const {environmentId} = await bb.sdk.threads.get({threadId, signal});
   if (!environmentId) throw new Error('Local workspace required.');
@@ -55,8 +68,7 @@ export default async function activate(bb: BbPluginApi) {
       label:{pending:'OpenAI API · Images',completed:'OpenAI API · Images'},
     },
     name:'openai_images',
-    description:'Generate or edit images using the paid OpenAI Images API only when requested. Use local files. Edit requires images. Use requests for distinct prompts or settings in one approval and gallery; n for variations. Returns saved paths and usage. Never automatically retry.',
-    instructions:'For requested image generation or editing, prefer openai_images. If approval is pending, wait for the result; do not make a second call. Never automatically retry. When the result includes directive, print its exact value alone on a line. No code fences or duplicate Markdown image.',
+    description:'Generate or edit images via the paid OpenAI Images API using local files. When approval is required, the call waits for it. Each call is independent. Use requests for distinct jobs and n for variations. The plugin does not retry failed API calls.',
     parameters,
     async execute(input, ctx) {
       const {threadId,signal} = ctx;
@@ -65,17 +77,18 @@ export default async function activate(bb: BbPluginApi) {
       try {
         signal.throwIfAborted();
         validate(input,parameters,'request');
-        const {requests,...defaults} = input as Record<string,unknown> & {requests?:Record<string,unknown>[]};
-        const jobs = (requests ?? [{}]).map((overrides,i)=>{
-          const args = {...defaults,...overrides} as Record<string,unknown> & {action:string;prompt:string};
-          if (overrides.output_dir !== undefined && !overrides.save_to) delete args.save_to;
-          if (overrides.save_to && overrides.output_dir === undefined) delete args.output_dir;
-          validate(args,single,requests ? 'requests['+i+']' : 'request');
+        type Fields = Record<string,unknown>;
+        const {requests,defaults} = input as {requests:Fields[];defaults?:Fields};
+        if (typeof defaults?.save_to === 'string') validateDestination(defaults.save_to);
+        const jobs = requests.map((overrides,i)=>{
+          const args = {...defaults,...overrides} as Fields & {action:string;prompt:string};
+          const label = 'requests['+i+']';
+          validate(args,single,label);
           if (args.action === 'generate' && (args.images || args.mask || args.markup))
-            throw new Error('Use edit for image inputs.');
-          if (!args.prompt.trim()) throw new Error('prompt is required');
-          if (args.action === 'edit' && !args.images) throw new Error('edit requires images');
-          if (args.save_to && args.output_dir !== undefined) throw new Error('Specify save_to or output_dir, not both.');
+            throw new Error(label+': Use edit for image inputs.');
+          if (!args.prompt.trim()) throw new Error(label+': prompt is required');
+          if (args.action === 'edit' && !args.images) throw new Error(label+': edit requires images');
+          if (typeof args.save_to === 'string') validateDestination(args.save_to);
           for (const path of [...(args.images as string[] ?? []),args.mask,args.markup])
             if (typeof path === 'string') localPath(path);
           return args;
@@ -90,13 +103,13 @@ export default async function activate(bb: BbPluginApi) {
         const destinations:(()=>Promise<void>)[]=[];
         const sends:(()=>Promise<ImagesResult>)[]=[];
         const inputCache:InputCache = new Map();
-        for (const args of jobs) {
-          const destination = args.save_to ?? current.saveTo;
+        for (const [index,args] of jobs.entries()) {
+          const custom = args.save_to;
+          const destination = custom ?? current.saveTo;
           delete args.save_to;
           let outputDir:string;
           let root:string | undefined;
-          if (typeof args.output_dir === 'string') outputDir = localPath(args.output_dir);
-          else if (destination === 'thread') {
+          if (destination === 'thread') {
             const location = await bb.sdk.threads.storageLocation({threadId,signal});
             if (location.hostId !== env.hostId || !isAbsolute(location.storageRootPath))
               throw new Error('Local thread storage unavailable.');
@@ -105,9 +118,10 @@ export default async function activate(bb: BbPluginApi) {
           } else if (destination === 'project') {
             root = env.cwd;
             outputDir = DEFAULT_OUTPUT_DIR;
+          } else if (typeof custom === 'string') {
+            outputDir = custom.startsWith('~/') ? join(homedir(),custom.slice(2)) : custom;
           } else if (destination === 'legacy' && legacyDir) outputDir = localPath(legacyDir);
           else throw new Error('Choose a valid preferred save location.');
-          delete args.output_dir;
           const send = await prepareImages(args,{apiKey,model:current.model,outputDir,timeoutMs},{
             cwd:env.cwd,signal,inputCache,
             async beforeSend(fields,files,directory) {
@@ -135,11 +149,14 @@ export default async function activate(bb: BbPluginApi) {
                 await access(directory,constants.W_OK);
               });
             },
+          }).catch(error=>{
+            const reason=error instanceof Error ? error.message : 'Image preparation failed.';
+            throw new Error('requests['+index+']: '+reason);
           });
           sends.push(send);
         }
         if (version !== revision) throw new Error('Settings changed. Nothing sent to OpenAI.');
-        const decision = await approval.check(ctx,current.confirm,previews[0],requests ? previews : undefined);
+        const decision = await approval.check(ctx,current.confirm,previews[0],previews.length > 1 ? previews : undefined);
         async function verifyWorkspace() {
           signal.throwIfAborted();
           const latest = await workspace(bb,threadId,signal);
@@ -160,17 +177,14 @@ export default async function activate(bb: BbPluginApi) {
         const activity=progress=track(threadId,previews.map(job=>job.n));
         const approvedVersion=revision;
         const start=performance.now();
-        if (!requests) {
-          activity.start();
-          sent=true;
-          const result=await sends[0]();
-          activity.settle(0,result.files.length);
-          const output=JSON.stringify({ok:!result.errors,...result});
-          if (!result.files.length) return {isError:true,content:[{type:'text',text:output}]};
-          return await publish(bb,threadId,jobs[0].prompt,Math.round(performance.now()-start),output);
-        }
-        const results:({index:number;ok:boolean;elapsedMs?:number} & Partial<ImagesResult>)[]=[];
+        type JobResult = Partial<ImagesResult> & {
+          index:number; ok:boolean; elapsedMs?:number;
+          status:'succeeded'|'partial'|'failed'; requested:number; saved:number;
+          billing:'not_sent'|'may_be_billed';
+        };
+        const results:JobResult[]=[];
         await Promise.all(sends.map(async (send,index)=>{
+          const requested=previews[index].n;
           let started=false;
           try {
             await verifyWorkspace();
@@ -181,10 +195,13 @@ export default async function activate(bb: BbPluginApi) {
             activity.start();
             started=sent=true;
             const result=await send();
-            results[index]={index,ok:!result.errors,elapsedMs:Math.round(performance.now()-began),...result};
+            const saved=result.files.length;
+            const ok=!result.errors && saved===requested;
+            results[index]={index,ok,requested,saved,status:ok?'succeeded':saved?'partial':'failed',
+              billing:'may_be_billed',elapsedMs:Math.round(performance.now()-began),...result};
           } catch (error) {
             const reason=error instanceof Error ? error.message : 'Image operation failed.';
-            results[index]={index,ok:false,error:reason+(started?' Request may have been billed.':' Request not sent.')+' Do not retry automatically.'};
+            results[index]={index,ok:false,status:'failed',requested,saved:0,...failure(reason,started)};
           } finally {
             const job=results[index];
             activity.settle(index,job?.files?.length ?? 0);
@@ -196,7 +213,7 @@ export default async function activate(bb: BbPluginApi) {
           jobs.map(job=>job.prompt));
       } catch (e) {
         const message = e instanceof Error ? e.message : 'Image operation failed.';
-        return {isError:true,content:[{type:'text',text:message + (sent ? ' Request may have been billed. Do not retry automatically.' : '')}]};
+        return {isError:true,content:[{type:'text',text:JSON.stringify({ok:false,status:'failed',...failure(message,sent)})}]};
       } finally {
         progress?.close();
       }
@@ -204,9 +221,9 @@ export default async function activate(bb: BbPluginApi) {
   });
   bb.agents.configure(({host,environment}) => {
     if (!host || !environment?.path || (localId && host.id !== localId)) return {tools:[],skills:[]};
-    const location = preferences.saveTo === 'legacy' ? 'previous custom folder' : preferences.saveTo;
+    const location = preferences.saveTo === 'legacy' ? 'previous custom folder (omit save_to)' : 'save_to ' + JSON.stringify(preferences.saveTo);
     return {tools:['openai_images'],skills:[],
-      instructions:'OpenAI Images preferences (override when needed): model ' + JSON.stringify(preferences.model) +
-        ', save location ' + location + '. Omit model and save_to/output_dir to use these defaults.'};
+      instructions:'OpenAI Images defaults: model ' + JSON.stringify(preferences.model) +
+        ', ' + location + '.'};
   });
 }
