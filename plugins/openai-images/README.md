@@ -14,7 +14,6 @@ One tool, `openai_images`, handles generation and editing across all harnesses t
 
 **Exceptions:** Streaming previews (`stream`, `partial_images`) and remote image inputs (`image_url`, `file_id`) are not supported. Edits use local files.
 
----
 
 ## Installation
 
@@ -24,7 +23,6 @@ bb plugin install git:https://github.com/shkrabov/bb-plugins.git --plugin openai
 
 In **Settings → Plugins → OpenAI Images**, enter your [OpenAI API key](https://platform.openai.com/api-keys) and click **Save**.
 
----
 
 ## User interface
 
@@ -76,7 +74,6 @@ Drafts can stay in thread storage. Project files go to `output/imagegen/`. The a
 
 Unlike the model and save location, the confirmation policy cannot be overridden by an argument to `openai_images`.
 
----
 
 ## Agent interface
 
@@ -200,7 +197,6 @@ Before the first paid request, the plugin validates the batch and reads the inpu
 
 If part of a batch fails, the agent still receives the successful results. If a card cannot be created, the saved files remain available at the returned paths. The plugin never automatically retries paid requests.
 
----
 
 ## Compatibility and data
 
@@ -210,7 +206,6 @@ If part of a batch fails, the agent still receives the successful results. If a 
 - Cards store prompts, absolute file paths, hashes and metadata in plugin storage without automatic expiry. They do not store copies of the images. Deleting or replacing the original file makes its preview unavailable.
 - Cancelling on the approval card prevents the request from being sent. Once sent, a request may still incur charges even if the thread stops or the request times out.
 
----
 
 ## License
 
