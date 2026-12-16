@@ -12,9 +12,9 @@ After installing Workset, select it as your thread list in **Settings → Appear
 
 Focus starts with your existing bb pins. New top-level threads in visible projects join automatically. To bring in an older thread, open its menu in Projects or History and choose **Add to Focus**.
 
-![Dragging a thread in Manual view below Pinned](screenshots/focus-views.png)
-
 ## Focus
+
+![Dragging a thread in Manual view below Pinned](screenshots/focus-views.png)
 
 The same threads appear in three views. **Pinned** stays at the top in all three. Drag pinned threads to set their order, or drag a thread across the divider to pin or unpin it.
 
@@ -26,17 +26,17 @@ When you drag a thread out of Pinned, it goes where you drop it in Manual. In th
 
 **Unpin** keeps a thread in Focus. The **Remove from Focus** checkmark takes it out of Focus and clears its bb pin if it has one. By default, sending another message brings the thread back.
 
-![Thread details in dark mode, including machine, project, branch, and model](screenshots/thread-details.png)
-
 ### Thread details
+
+![Thread details in dark mode, including machine, project, branch, and model](screenshots/thread-details.png)
 
 Hover over a thread to see its full title, machine, project, branch, and execution settings when available.
 
 Click the agent icon or child count to expand a thread. Children stay under their parent even across projects. To follow a child independently, choose **Add to Focus** from its menu.
 
-![Add to Focus highlighted in the thread menu in Projects](screenshots/thread-menu.png)
-
 ## Projects
+
+![Add to Focus highlighted in the thread menu in Projects](screenshots/thread-menu.png)
 
 Right-click a **thread** to add it to Focus or pin it, as shown above. Right-click a **project** for project actions. On touchscreens, long-press instead.
 
@@ -47,17 +47,17 @@ Right-click a **thread** to add it to Focus or pin it, as shown above. Right-cli
 
 The top toolbar expands or collapses projects across all visible sections. In bb Desktop, **Add project** appears when a local folder picker is available. For remote projects, create the project in bb first, then move it into a section.
 
-![History filter menu with All threads selected and the pointer over Archived](screenshots/history-views.png)
-
 ## History
+
+![History filter menu with All threads selected and the pointer over Archived](screenshots/history-views.png)
 
 History groups threads from visible projects, including General, by day. **All threads** includes both **Active** and **Archived** conversations. Active means *not archived*, not necessarily running.
 
 Choose **Load older threads** to go further back. To return an archived thread to Focus, first choose **Unarchive** in its project's archive.
 
-![Workset settings for Focus, Projects, and thread indicators](screenshots/settings.png)
-
 ## Settings
+
+![Workset settings for Focus, Projects, and thread indicators](screenshots/settings.png)
 
 Open **Settings → Installed plugins → Workset**.
 
