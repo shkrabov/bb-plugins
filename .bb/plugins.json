@@ -5,6 +5,10 @@
     {
       "name": "openai-images",
       "source": "./plugins/openai-images"
+    },
+    {
+      "name": "workset",
+      "source": "./plugins/workset"
     }
   ]
 }
